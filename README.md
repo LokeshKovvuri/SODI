@@ -207,3 +207,25 @@ Blocking repeat offenders using the ban system
 Reviewing your hosting provider's terms of service
 
 Never storing personal data you don't need
+
+### Responsive studio and moderation dashboard
+
+The SODI studio supports mobile, tablet, and desktop layouts, with labelled
+camera/chat controls, a cancel-search action, a keyboard-accessible theme
+picker, and separate status and conversation panels. Expressed age eligibility
+is self-reported; it is not identity verification. Do not share personal
+details or assume that another participant cannot record a call.
+
+Run the backend regression smoke tests with isolated temporary runtime files:
+
+```bash
+pip install -r requirements.txt
+python tests/smoke.py
+```
+
+The existing Render entry point remains `gunicorn -w 1 --threads 100 app:app`
+and the JSON health check is `/health`. SODI currently uses in-memory
+matchmaking and local files for admin configuration and bans. Deployments
+restart active sessions; a host with ephemeral storage may also reset local
+moderation configuration. Use durable, private storage and managed secrets
+before relying on the moderation dashboard in production.

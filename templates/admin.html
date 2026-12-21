@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Dashboard</title>
+    <title>SODI | Moderation dashboard</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -170,12 +170,39 @@
             font-size: 12px;
             font-weight: 600;
         }
+
+        /* Studio dashboard */
+        body { background:radial-gradient(ellipse at 12% 5%,#242b52 0,transparent 42%),#0d1221;padding:clamp(12px,3vw,40px); color:#eef3ff; }
+        .container { max-width:1240px; }
+        .dashboard-header { display:flex;align-items:center;justify-content:space-between;gap:16px; flex-wrap:wrap; margin-bottom:24px; }
+        .eyebrow { color:#b4bffd; font-size:10px; letter-spacing:.16em;font-weight:800;margin-bottom:8px; }
+        h1 { font-size:clamp(26px,4vw,42px);letter-spacing:-.04em; }
+        .subtitle { color:#aebbd1; font-size:14px; margin:0;line-height:1.5; }
+        .refresh-btn { background:#5863db;padding:12px 18px;min-height:44px;border-radius:12px; }
+        .grid { grid-template-columns:repeat(4,minmax(0,1fr));gap:12px; }
+        .card,.section { background:#141d30;border:1px solid rgba(151,171,213,.18);border-radius:18px;padding:18px; min-width:0; }
+        .stat-label { color:#abb9d1; letter-spacing:.06em;line-height:1.5; }
+        .stat-value { color:#b6c0ff; font-variant-numeric:tabular-nums; }
+        #reportsContainer,#bansContainer { overflow-x:auto;scrollbar-color:#5b6f94 transparent; }
+        #reportsContainer table,#bansContainer table { min-width:650px; }
+        .section h2 { color:#edf3ff; font-size:18px; }
+        .bars { margin-bottom:28px; gap:7px; }
+        .bar-label { color:#a8b5cb; }
+        .unban-btn,.ban-btn { min-height:36px; }
+        .empty { color:#a8b5cb; }
+        button:focus-visible { outline:3px solid #8cacf7;outline-offset:3px; }
+        @media(max-width:850px){.grid { grid-template-columns:repeat(2,minmax(0,1fr)); }}
+        @media(max-width:380px){ .card,.section { padding:12px;border-radius:12px; }.grid { gap:8px; }.stat-value { font-size:24px; }}
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>🛡️ Admin Dashboard</h1>
-        <p class="subtitle">Live stats, reports, and bans. Auto-refreshes every 5 seconds.</p>
+        <header class="dashboard-header">
+            <div><p class="eyebrow">SODI · MODERATION</p>
+            <h1>Admin dashboard</h1>
+            <p class="subtitle" id="lastUpdated" role="status">Live stats, reports and bans · refreshes every 5 seconds</p></div>
+            <button class="refresh-btn" id="refreshStats">Refresh now</button>
+        </header>
 
         <!-- Live stats -->
         <div class="grid">
@@ -244,6 +271,10 @@
 
     <script>
         const PW = new URLSearchParams(location.search).get('pw') || '';
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+        }
+        const badgeReasons = new Set(['nudity','harassment','minor','violence','spam','other']);
 
         async function fetchStats() {
             try {
@@ -254,7 +285,9 @@
                 }
                 const data = await resp.json();
                 renderStats(data);
+                document.getElementById('lastUpdated').textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every 5 seconds`;
             } catch (e) {
+                document.getElementById('lastUpdated').textContent = 'Unable to refresh. Retrying automatically.';
                 console.error(e);
             }
         }
@@ -286,7 +319,7 @@
             // Tags
             const tags = Object.entries(d.tag_counts).sort((a, b) => b[1] - a[1]);
             document.getElementById('tagCounts').innerHTML = tags.length
-                ? tags.map(([tag, count]) => `<span class="tag-chip">${tag}: ${count}</span>`).join('')
+                ? tags.map(([tag, count]) => `<span class="tag-chip">${escapeHtml(tag)}: ${escapeHtml(count)}</span>`).join('')
                 : '<div class="empty">No matches yet</div>';
 
             // Reports
@@ -306,9 +339,9 @@
                     ${d.recent_reports.map(r => `
                         <tr>
                             <td>${new Date(r.ts).toLocaleString()}</td>
-                            <td><span class="badge ${r.reason}">${r.reason}</span></td>
-                            <td>${r.tag}</td>
-                            <td>${r.reporter_ip || '—'}</td>
+                            <td><span class="badge ${badgeReasons.has(r.reason) ? r.reason : "other"}">${escapeHtml(r.reason)}</span></td>
+                            <td>${escapeHtml(r.tag)}</td>
+                            <td>${escapeHtml(r.reporter_ip || '—')}</td>
                             <td>—</td>
                         </tr>
                     `).join('')}
@@ -331,10 +364,10 @@
                     <tbody>
                     ${banEntries.map(([ip, info]) => `
                         <tr>
-                            <td><code>${ip}</code></td>
-                            <td>${info.reason}</td>
+                            <td><code>${escapeHtml(ip)}</code></td>
+                            <td>${escapeHtml(info.reason)}</td>
                             <td>${info.until ? new Date(info.until).toLocaleString() : '♾️ Permanent'}</td>
-                            <td><button class="unban-btn" onclick="unban('${ip}')">Unban</button></td>
+                            <td><button class="unban-btn" data-ip="${escapeHtml(ip)}">Unban</button></td>
                         </tr>
                     `).join('')}
                     </tbody></table>`;
@@ -361,6 +394,11 @@
             fetchStats();
         }
 
+        document.getElementById('bansContainer').addEventListener('click', event => {
+            const button = event.target.closest('.unban-btn');
+            if (button) unban(button.dataset.ip);
+        });
+        document.getElementById('refreshStats').addEventListener('click', fetchStats);
         fetchStats();
         setInterval(fetchStats, 5000);
     </script>
