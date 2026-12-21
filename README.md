@@ -231,3 +231,46 @@ moderation configuration. Use durable, private storage and managed secrets
 before relying on the moderation dashboard in production.
 
 Room events are server-authorized: only active members may signal, leave, append a chat log, or report their partner. Report reasons are validated, repeat reports after room closure are denied, and the reporting UI only displays success after the server acknowledges receipt. Call media closes locally even when report delivery cannot be verified. These are targeted safeguards, not comprehensive moderation or a guarantee of video/chat safety.
+
+### Adult/rules consent and connection testing
+
+Before joining matchmaking, each connection must affirm the 18+ rules. This is
+**self-attestation, not age or identity verification**. The camera preview starts
+only after permission; End, Cancel, Report or a lost connection stops local
+microphone and camera. Reports are acknowledged by the server and held in
+ephemeral moderator memory (up to 200 reports). A reported endpoint IP is not
+proof of identity or misconduct. The app no longer offers silent built-in
+screenshot capture; other software can still record a call.
+
+The browser Socket.IO 4.7.2 bundle is served from this project with its MIT
+license; no CDN is necessary. The original embedded TURN API secret has been
+removed from the current source. Rotate the old exposed credential separately;
+removing it cannot remove older Git history. The public app is **direct-only**
+unless an existing authorized relay provider is configured using Render's
+secret environment settings:
+
+- `SODI_TURN_APP_NAME`: existing provider application subdomain (Metered).
+- `SODI_TURN_API_KEY`: securely configured rotated provider API key. Never
+  commit or return this key to browsers. The server fetches/caches ICE servers
+  after consent; browsers only receive ICE configuration needed for a call.
+- `SODI_ADMIN_PASSWORD`: a private stable administrator credential. If unset,
+  the local ephemeral config is used/generated; no password is logged.
+- Optional `SODI_SECRET_KEY`: stable app signing secret.
+
+When relay config is missing or unavailable, the UI explicitly warns that
+direct-only connections may fail across restrictive networks. This is not
+a production relay reliability guarantee. The public app does not verify age
+or automatically moderate video content. Do not treat the IP metadata as
+identity; live moderation and durable abuse controls require further work.
+The existing one-worker Gunicorn service must remain single-instance because
+matchmaking, consent and reports are in memory.
+
+Run local HTTP/socket regressions with `python tests/smoke.py`.
+For a real isolated two-peer browser check with fake camera/microphone, install
+Playwright in the local test environment and provide a Chromium executable:
+`SODI_CHROMIUM_PATH=/path/to/chromium python tests/browser.py`. The test starts a
+local Gunicorn instance, disables external STUN/TURN, uses loopback candidates,
+and does not contact any real users. It exercises direct video/data channels,
+message delivery, media controls, report acknowledgement, cancellation,
+repeat call, and abrupt browser close. This does not validate public TURN or
+cross-network video.

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'sodi-studio-v3';
-const ASSETS = ['/', '/manifest.json', '/static/studio.css', '/static/icons/icon-192.png', '/static/icons/icon-512.png'];
+const CACHE_NAME = 'sodi-studio-v4';
+const ASSETS = ['/', '/manifest.json', '/static/studio.css', '/static/vendor/socket.io.min.js', '/static/icons/icon-192.png', '/static/icons/icon-512.png'];
 self.addEventListener('install', event => {
   self.skipWaiting();
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)));

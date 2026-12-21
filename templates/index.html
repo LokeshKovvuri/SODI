@@ -910,7 +910,6 @@
             <div class="video-controls">
                 <button class="video-ctrl-btn" id="muteStrangerBtn" title="Mute Stranger">🔇</button>
                 <button class="video-ctrl-btn" id="mirrorBtn" title="Mirror Video">🪞</button>
-                <button class="video-ctrl-btn" id="screenshotBtn" title="Screenshot">📸</button>
                 <button class="video-ctrl-btn" id="qualityBtn" title="Video Quality">⚙️</button>
             </div>
 
@@ -999,7 +998,7 @@
                 🚫 No nudity or sexual content<br>
                 🚫 No harassment or hate speech<br>
                 🚫 No minors on camera<br>
-                🚫 No illegal activity
+                🚫 No illegal activity<br>🚫 Do not record or capture others without permission<br><br>Video and audio are shared with the matched participant. Chat text is retained temporarily during the session; reported chat snippets may remain in moderation memory until restart. Connection metadata is used for moderation. This is self-attestation, not identity verification.
             </div>
             <button class="btn-modal" id="ageConfirmBtn">✅ I am 18 or older</button>
             <button class="btn-modal secondary" id="ageDenyBtn">❌ I am under 18</button>
@@ -1015,11 +1014,12 @@
             <ul class="feature-list">
                 <li>✓ No public profile required</li>
                 <li>✓ End or report an unwanted interaction</li>
+                <li>✓ End or cancel also stops your camera and microphone.</li>
                 <li>✅ Video + Text chat</li>
                 <li>✅ Interest tags</li>
                 <li>✅ Works on mobile & desktop</li>
             </ul>
-            <p style="font-size: 13px; color: #888;">Allow camera and microphone access</p>
+            <p style="font-size: 13px; color: #888;">Your preview stays local until you press Start and connect to a partner.</p>
             <button class="btn-modal" id="requestPermissionBtn">🎥 Allow camera & microphone</button>
         </div>
     </div>
@@ -1034,7 +1034,7 @@
                 <li>👁️ <strong>Be careful with links</strong></li>
                 <li>🚨 <strong>Report bad behavior</strong></li>
                 <li>✋ <strong>Trust your gut</strong></li>
-                <li>🎥 <strong>Anything shown can be recorded</strong></li>
+                <li>🎥 <strong>A participant may still capture your screen with external tools. Never share sensitive information.</strong></li>
                 <li>👶 <strong>No minors allowed (18+)</strong></li>
             </ul>
             <button class="btn-modal" id="safetyOkBtn">Got it</button>
@@ -1114,13 +1114,10 @@
         </div>
     </div>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <script src="{{ url_for('static', filename='vendor/socket.io.min.js') }}"></script>
     <script>
-        // ============================================================
-        // 🔑 TURN CONFIG — REPLACE
-        // ============================================================
-        const METERED_APP_NAME = "SODI";
-        const METERED_API_KEY  = "1be2e69bed1737aaef7968d0c1372914c246";
+
+
         // ============================================================
 
         // ===== PWA =====
@@ -1198,6 +1195,7 @@
         const BLOCKED_URL_PATTERN = /(https?:\/\/|www\.|\.com|\.net|\.org|\.in|\.xyz|\.ru|\.tk|\.ml|\.ga|\.cf)/i;
         const BLOCKED_WORDS = ['kys', 'kill yourself', 'nigger', 'faggot', 'retard'];
         function filterMessage(text) {
+            if (typeof text !== 'string' || text.length > 500) return { ok: false, reason: 'Invalid message' };
             if (BLOCKED_URL_PATTERN.test(text)) return { ok: false, reason: '🚫 Links are not allowed' };
             const l = text.toLowerCase();
             for (const w of BLOCKED_WORDS) if (l.includes(w)) return { ok: false, reason: '🚫 Blocked content' };
@@ -1231,7 +1229,6 @@
 
         const muteStrangerBtn = document.getElementById('muteStrangerBtn');
         const mirrorBtn = document.getElementById('mirrorBtn');
-        const screenshotBtn = document.getElementById('screenshotBtn');
         const qualityBtn = document.getElementById('qualityBtn');
 
         const chatArea = document.getElementById('chatArea');
@@ -1262,7 +1259,14 @@
         const banReason = document.getElementById('banReason');
 
         // ===== State =====
-        const socket = io();
+        const socket = io({autoConnect: false, reconnection: false});
+        let consentAccepted = false;
+        let flowEpoch = 0;
+        let rtcRelay = false;
+        let signalChain = Promise.resolve();
+        let pendingIce = [];
+        let connectionTimer = null;
+        let disconnectTimer = null;
         let localStream = null;
         let peerConnection = null;
         let dataChannel = null;
@@ -1311,21 +1315,21 @@
 
         // ===== Age Gate =====
         function checkAgeGate() {
-            if (localStorage.getItem('ageVerified') === 'true') {
-                ageModal.classList.add('hidden');
-                welcomeModal.classList.remove('hidden');
-            } else {
-                ageModal.classList.remove('hidden');
-            }
+            consentAccepted = false;
+            ageModal.classList.remove('hidden');
+            welcomeModal.classList.add('hidden');
         }
-
         ageConfirmBtn.onclick = () => {
-            localStorage.setItem('ageVerified', 'true');
+            consentAccepted = true;
             ageModal.classList.add('hidden');
             welcomeModal.classList.remove('hidden');
+            requestPermissionBtn.focus();
         };
-
         ageDenyBtn.onclick = () => {
+            consentAccepted = false;
+            flowEpoch++;
+            socket.disconnect();
+            stopLocalMedia();
             document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#0a0a0f;color:white;font-family:sans-serif;text-align:center;padding:20px;"><div><div style="font-size:72px;margin-bottom:20px;">🚫</div><h1>Access Denied</h1><p style="color:#9ca3af;margin-top:12px;">You must be 18+ to use this service.</p></div></div>';
         };
 
@@ -1337,7 +1341,7 @@
         tagSelector.addEventListener('click', (e) => {
             const chip = e.target.closest('.tag-chip');
             if (!chip) return;
-            if (isConnected || isSearching) { showToast('Stop current chat first', 1500, 'error'); return; }
+            if (currentRoom || isConnected || isSearching) { showToast('Stop current chat first', 1500, 'error'); return; }
             document.querySelectorAll('.tag-chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
             chip.classList.add('active');
             chip.setAttribute('aria-pressed', 'true');
@@ -1345,27 +1349,45 @@
             showToast(`Tag: ${chip.textContent.trim()}`, 1200);
         });
 
-        // ===== TURN =====
-        async function fetchIceServers() {
-            const cached = sessionStorage.getItem('iceServers');
-            if (cached) { try { return JSON.parse(cached); } catch(e) {} }
-            const fb = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
-            try {
-                const resp = await fetch(`https://${METERED_APP_NAME}.metered.live/api/v1/turn/credentials?apiKey=${METERED_API_KEY}`);
-                if (!resp.ok) throw new Error(resp.status);
-                const servers = await resp.json();
-                sessionStorage.setItem('iceServers', JSON.stringify(servers));
-                console.log('✅ TURN loaded:', servers.length);
-                return servers;
-            } catch (e) {
-                console.warn('⚠️ TURN failed:', e);
-                return fb;
-            }
+        // ===== Consent-gated signaling / ICE configuration =====
+        function socketAck(event, data) {
+            return new Promise((resolve, reject) => {
+                if (!socket.connected) { reject(new Error('Offline')); return; }
+                const callback = (err, result) => {
+                    if (err || !result || !result.ok) reject(new Error('Request rejected'));
+                    else resolve(result);
+                };
+                if (data === undefined) socket.timeout(8000).emit(event, callback);
+                else socket.timeout(8000).emit(event, data, callback);
+            });
         }
-
-        async function buildRtcConfig() {
-            const iceServers = await fetchIceServers();
-            return { iceServers, iceCandidatePoolSize: 10 };
+        function ensureSocket() {
+            if (socket.connected) return Promise.resolve();
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => finish(new Error('Connection timed out')), 8000);
+                const onConnect = () => finish();
+                const onError = () => finish(new Error('Signaling unavailable'));
+                function finish(error) {
+                    clearTimeout(timer);
+                    socket.off('connect', onConnect);
+                    socket.off('connect_error', onError);
+                    if (error) { socket.disconnect(); reject(error); }
+                    else resolve();
+                }
+                socket.once('connect', onConnect);
+                socket.once('connect_error', onError);
+                socket.connect();
+            });
+        }
+        async function prepareSignaling(epoch) {
+            await ensureSocket();
+            if (epoch !== flowEpoch) throw new Error('Cancelled');
+            await socketAck('accept_rules', {adult: true, rules: true, version: 1});
+            if (epoch !== flowEpoch) throw new Error('Cancelled');
+            const result = await socketAck('ice_config');
+            if (epoch !== flowEpoch) throw new Error('Cancelled');
+            rtcRelay = result.relay === true;
+            rtcConfig = {iceServers: Array.isArray(result.iceServers) ? result.iceServers : []};
         }
 
         // ===== Helpers =====
@@ -1479,7 +1501,8 @@
             if (!dataChannel || dataChannel.readyState !== 'open') { showToast('Chat not connected', 1500, 'error'); return; }
             const check = filterMessage(text);
             if (!check.ok) { showToast(check.reason, 2500, 'error'); addWarningMessage(check.reason); return; }
-            dataChannel.send(JSON.stringify({ type: 'chat', text: text }));
+            try { dataChannel.send(JSON.stringify({ type: 'chat', text: text })); }
+            catch (_) { showToast('Chat connection closed', 1500, 'error'); return; }
             addMessage(text, 'me');
             socket.emit('chat_log', { room: currentRoom, text: text });
             chatInput.value = '';
@@ -1492,19 +1515,21 @@
             const now = Date.now();
             if (now - lastTypingSent < 1500) return;
             lastTypingSent = now;
-            dataChannel.send(JSON.stringify({ type: 'typing' }));
+            try { dataChannel.send(JSON.stringify({ type: 'typing' })); } catch (_) {}
         }
 
         // ===== DataChannel =====
         function setupDataChannel(channel) {
             dataChannel = channel;
-            dataChannel.onopen = () => { enableChat(true); addSystemMessage('🟢 Connected'); };
+            dataChannel.onopen = () => { if (dataChannel === channel) { enableChat(true); addSystemMessage('🟢 Chat connected'); } };
             dataChannel.onclose = () => {
+                if (dataChannel !== channel) return;
                 enableChat(false);
                 addSystemMessage('🔴 Disconnected');
                 typingIndicator.classList.remove('active');
             };
             dataChannel.onmessage = (event) => {
+                if (dataChannel !== channel) return;
                 try {
                     const msg = JSON.parse(event.data);
                     if (msg.type === 'chat') {
@@ -1522,30 +1547,66 @@
 
         // ===== Permissions =====
         async function requestPermissions() {
+            if (!consentAccepted) return false;
+            const epoch = flowEpoch;
+            requestPermissionBtn.disabled = true;
             try {
                 setStatus('Requesting access...', 'searching');
-                localStream = await navigator.mediaDevices.getUserMedia({
+                const stream = await navigator.mediaDevices.getUserMedia({
                     video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: isMobile ? currentCamera : undefined },
                     audio: { echoCancellation: true, noiseSuppression: true }
                 });
+                if (!consentAccepted || epoch !== flowEpoch) {
+                    stream.getTracks().forEach(t => t.stop());
+                    return false;
+                }
+                stopLocalMedia();
+                localStream = stream;
                 localVideo.srcObject = localStream;
+                selfVideoWrapper.classList.remove('hidden');
+                toggleMicBtn.disabled = false;
+                toggleCamBtn.disabled = false;
                 welcomeModal.classList.add('hidden');
-                setStatus('Ready to chat', 'success');
-                startBtn.disabled = false;
-                showPlaceholder(true, 'Pick a topic, then tap Start.');
+                if (!isSearching) {
+                    setStatus('Ready to chat', 'success');
+                    startBtn.disabled = false;
+                    showPlaceholder(true, 'Pick a topic, then tap Start.');
+                }
                 if (isMobile) switchCamBtn.classList.add('visible');
-                ['muteStrangerBtn','mirrorBtn','screenshotBtn','qualityBtn'].forEach(id => document.getElementById(id).classList.add('visible'));
-                showToast('Ready!', 2000, 'success');
                 setupSpeakingDetection(localStream);
                 return true;
             } catch (err) {
+                if (epoch !== flowEpoch) return false;
                 let msg = 'Camera/Mic access required. ';
                 if (err.name === 'NotAllowedError') msg += 'Allow access in settings.';
                 else if (err.name === 'NotFoundError') msg += 'No camera/mic found.';
                 setStatus(msg, 'error');
                 showToast(msg, 5000, 'error');
                 return false;
-            }
+            } finally { requestPermissionBtn.disabled = false; }
+        }
+
+        function stopLocalMedia() {
+            if (localStream) localStream.getTracks().forEach(t => t.stop());
+            localStream = null;
+            localVideo.srcObject = null;
+            selfVideoWrapper.classList.add('hidden');
+            selfVideoWrapper.classList.remove('speaking');
+            clearInterval(speakCheckInterval);
+            speakCheckInterval = null;
+            analyser = null;
+            if (audioContext) { audioContext.close().catch(()=>{}); audioContext = null; }
+            micEnabled = true;
+            camEnabled = true;
+            toggleMicBtn.classList.remove('off');
+            toggleCamBtn.classList.remove('off');
+            toggleMicBtn.setAttribute('aria-pressed','false');
+            toggleCamBtn.setAttribute('aria-pressed','false');
+            toggleMicBtn.innerHTML = '🎤';
+            toggleCamBtn.innerHTML = '📹';
+            toggleMicBtn.disabled = true;
+            toggleCamBtn.disabled = true;
+            switchCamBtn.classList.remove('visible');
         }
 
         // ===== Toggles =====
@@ -1572,22 +1633,26 @@
 
         async function switchCamera() {
             if (!localStream || !isMobile) return;
-            currentCamera = currentCamera === 'user' ? 'environment' : 'user';
+            const stream = localStream;
+            const nextCamera = currentCamera === 'user' ? 'environment' : 'user';
+            const oldTrack = stream.getVideoTracks()[0];
             try {
-                localStream.getVideoTracks().forEach(t => { t.stop(); localStream.removeTrack(t); });
-                const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: currentCamera }, audio: false });
-                const newTrack = newStream.getVideoTracks()[0];
-                localStream.addTrack(newTrack);
-                localVideo.srcObject = localStream;
-                localVideo.style.transform = currentCamera === 'user' ? 'scaleX(-1)' : 'scaleX(1)';
-                if (peerConnection) {
-                    const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
+                const candidate = await navigator.mediaDevices.getUserMedia({ video: { facingMode: {ideal: nextCamera} }, audio: false });
+                const newTrack = candidate.getVideoTracks()[0];
+                if (localStream !== stream || !newTrack) { candidate.getTracks().forEach(t=>t.stop()); return; }
+                newTrack.enabled = camEnabled;
+                try {
+                    const sender = peerConnection?.getSenders().find(s => s.track === oldTrack);
                     if (sender) await sender.replaceTrack(newTrack);
-                }
+                } catch (err) { newTrack.stop(); throw err; }
+                if (localStream !== stream) { newTrack.stop(); return; }
+                if (oldTrack) { stream.removeTrack(oldTrack); oldTrack.stop(); }
+                stream.addTrack(newTrack);
+                localVideo.srcObject = stream;
+                currentCamera = nextCamera;
+                localVideo.style.transform = currentCamera === 'user' ? 'scaleX(-1)' : 'scaleX(1)';
                 showToast(currentCamera === 'user' ? 'Front camera' : 'Back camera', 1500);
-            } catch (e) {
-                showToast('Cannot switch camera', 1500, 'error');
-            }
+            } catch (e) { showToast('Cannot switch camera. Current camera unchanged.', 2000, 'error'); }
         }
 
         function toggleMuteStranger() {
@@ -1606,97 +1671,109 @@
             showToast(remoteMirrored ? 'Mirrored' : 'Normal', 1000);
         }
 
-        function takeScreenshot() {
-            if (!remoteVideo.srcObject || !remoteVideo.videoWidth) { showToast('No video', 1500, 'error'); return; }
-            try {
-                const canvas = document.createElement('canvas');
-                canvas.width = remoteVideo.videoWidth;
-                canvas.height = remoteVideo.videoHeight;
-                const ctx = canvas.getContext('2d');
-                if (remoteMirrored) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
-                ctx.drawImage(remoteVideo, 0, 0);
-                const link = document.createElement('a');
-                link.download = `chat-${Date.now()}.png`;
-                link.href = canvas.toDataURL('image/png');
-                link.click();
-                showToast('Screenshot saved', 2000, 'success');
-                vibrate(30);
-            } catch (e) { showToast('Screenshot failed', 1500, 'error'); }
-        }
-
-        function cycleQuality() {
+        async function cycleQuality() {
             if (!peerConnection) { showToast('Not in call', 1200); return; }
             const qualities = [
                 { label: 'High (720p)', width: 1280, height: 720 },
                 { label: 'Medium (480p)', width: 854, height: 480 },
                 { label: 'Low (360p)', width: 640, height: 360 }
             ];
-            const current = localStorage.getItem('qualityIndex') || '0';
-            const next = (parseInt(current) + 1) % qualities.length;
-            localStorage.setItem('qualityIndex', next.toString());
+            const current = Number.parseInt(localStorage.getItem('qualityIndex') || '0',10);
+            const next = ((Number.isFinite(current)?current:0) + 1) % qualities.length;
             const q = qualities[next];
-            localStream.getVideoTracks().forEach(track => {
-                try { track.applyConstraints({ width: q.width, height: q.height }); } catch (e) {}
-            });
-            showToast(q.label, 1500);
+            if (!localStream) return;
+            try {
+                await Promise.all(localStream.getVideoTracks().map(track=>track.applyConstraints({width:{ideal:q.width},height:{ideal:q.height}})));
+                localStorage.setItem('qualityIndex', next.toString());
+                showToast('Requested '+q.label,1500);
+            } catch (_) {showToast('Quality setting unavailable on this device',2000,'error');}
         }
 
         // ===== WebRTC =====
-        async function createPeerConnection(isInitiator) {
+        function currentPeer(pc, room) {
+            return peerConnection === pc && currentRoom === room;
+        }
+        function createPeerConnection(isInitiator, room) {
+            if (!localStream || !rtcConfig) throw new Error('Media not ready');
             if (peerConnection) peerConnection.close();
-            peerConnection = new RTCPeerConnection(rtcConfig);
-            localStream.getTracks().forEach(t => peerConnection.addTrack(t, localStream));
-            if (isInitiator) {
-                const ch = peerConnection.createDataChannel('chat', { ordered: true });
-                setupDataChannel(ch);
-            } else {
-                peerConnection.ondatachannel = (e) => setupDataChannel(e.channel);
-            }
-            peerConnection.ontrack = (event) => {
-                if (event.streams && event.streams[0]) {
-                    remoteVideo.srcObject = event.streams[0];
-                    remoteVideo.classList.remove('blurred');
-                    showPlaceholder(false);
-                    setStatus('Connected', 'success');
-                    startTimer();
-                    playMatchSound();
-                    vibrate([50, 100, 50]);
+            const pc = new RTCPeerConnection(rtcConfig);
+            peerConnection = pc;
+            pendingIce = [];
+            signalChain = Promise.resolve();
+            localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+            if (isInitiator) setupDataChannel(pc.createDataChannel('chat', {ordered: true}));
+            else pc.ondatachannel = e => { if (currentPeer(pc, room)) setupDataChannel(e.channel); };
+            pc.ontrack = event => {
+                if (!currentPeer(pc, room)) return;
+                if (event.streams?.[0]) remoteVideo.srcObject = event.streams[0];
+            };
+            pc.onicecandidate = event => {
+                if (event.candidate && currentPeer(pc, room) && socket.connected) {
+                    socket.emit('signal', {room, signal: event.candidate.toJSON()});
                 }
             };
-            peerConnection.onicecandidate = (event) => {
-                if (event.candidate && currentRoom) socket.emit('signal', { room: currentRoom, signal: event.candidate });
+            pc.onconnectionstatechange = () => {
+                if (!currentPeer(pc, room)) return;
+                if (pc.connectionState === 'connected') {
+                    clearTimeout(connectionTimer);
+                    clearTimeout(disconnectTimer);
+                    if (!isConnected) {
+                        isConnected = true;
+                        showPlaceholder(false);
+                        remoteVideo.classList.remove('blurred');
+                        ['muteStrangerBtn','mirrorBtn','qualityBtn'].forEach(id=>document.getElementById(id).classList.add('visible'));
+                        setStatus('Connected', 'success');
+                        startTimer();
+                        playMatchSound();
+                        vibrate([50,100,50]);
+                    }
+                } else if (pc.connectionState === 'failed') {
+                    finishFailedCall('Video connection failed.' + (rtcRelay ? '' : ' Direct-only connection; relay unavailable.'));
+                } else if (pc.connectionState === 'disconnected') {
+                    setStatus('Reconnecting…', 'searching');
+                    clearTimeout(disconnectTimer);
+                    disconnectTimer = setTimeout(() => {
+                        if (currentPeer(pc, room) && pc.connectionState !== 'connected') finishFailedCall('Video connection lost.');
+                    }, 6000);
+                }
             };
-            peerConnection.onconnectionstatechange = () => {
-                const st = peerConnection.connectionState;
-                if (st === 'connected') isConnected = true;
-                else if (st === 'disconnected' || st === 'failed') { setStatus('Disconnected', 'error'); endCall(); }
-            };
-            return peerConnection;
+            connectionTimer = setTimeout(() => {
+                if (currentPeer(pc, room) && pc.connectionState !== 'connected') {
+                    finishFailedCall('Could not connect video.' + (rtcRelay ? '' : ' Direct-only connection; relay unavailable.'));
+                }
+            }, 22000);
+            return pc;
         }
 
         // ===== Socket =====
-        socket.on('connect', () => {
-            if (!localStream) setStatus('Welcome — allow camera');
+        socket.on('connect_error', err => {
+            if (String(err?.message || '').toLowerCase().includes('banned')) {
+                bannedModal.classList.remove('hidden');
+                banReason.textContent = 'Access is currently restricted by moderation.';
+            }
         });
-
-        socket.on('banned', (data) => {
-            banReason.textContent = data.reason || 'You have been banned.';
-            bannedModal.classList.remove('hidden');
-            setTimeout(() => socket.disconnect(), 100);
+        socket.on('disconnect', () => {
+            if (isSearching || currentRoom || localStream) {
+                cleanupAfterPartnerLeft();
+                setStatus('Connection closed', 'error');
+                showToast('Connection closed. Your camera and microphone are stopped.', 3000, 'error');
+            }
         });
-
         socket.on('waiting', () => {
             if (!isSearching) return;
-            setStatus('Searching...', 'searching');
+            setStatus(rtcRelay ? 'Searching…' : 'Searching · direct only', 'searching');
             showPlaceholder(true, 'Finding someone with your interests…');
         });
-
-        socket.on('matched', async (data) => {
-            if (!isSearching) { socket.emit('leave_room', { room: data.room }); return; }
+        socket.on('matched', async data => {
+            if (!isSearching || !consentAccepted) {
+                if (socket.connected) socket.emit('leave_room', {room: data.room});
+                return;
+            }
             currentRoom = data.room;
+            const room = currentRoom;
             isSearching = false;
-            setStatus('Match found!', 'searching');
-            showPlaceholder(true, 'Connecting...');
+            setStatus(rtcRelay ? 'Match found!' : 'Match found · direct only', 'searching');
+            showPlaceholder(true, 'Connecting video…');
             startBtn.disabled = true;
             endBtn.disabled = false;
             endBtn.dataset.label = 'End';
@@ -1705,108 +1782,156 @@
             chatMessages.innerHTML = '';
             unreadCount = 0;
             updateBadge();
-            addSystemMessage(`🔍 Matched! Topic: ${data.tag || 'Any'}`);
+            addSystemMessage('Matched! Topic: ' + (data.tag || 'Any'));
             enableChat(false);
             chatArea.classList.remove('collapsed');
-            chatToggleBtn.setAttribute('aria-expanded', 'true');
+            chatToggleBtn.setAttribute('aria-expanded','true');
             showMatchCelebration();
-            await createPeerConnection(data.initiator);
-            if (data.initiator) {
-                const offer = await peerConnection.createOffer();
-                await peerConnection.setLocalDescription(offer);
-                socket.emit('signal', { room: currentRoom, signal: offer });
+            try {
+                const pc = createPeerConnection(data.initiator, room);
+                if (data.initiator) {
+                    const offer = await pc.createOffer();
+                    if (!currentPeer(pc,room)) return;
+                    await pc.setLocalDescription(offer);
+                    if (currentPeer(pc,room)&&socket.connected) socket.emit('signal',{room,signal:pc.localDescription.toJSON()});
+                }
+            } catch (err) {
+                if (currentRoom===room) finishFailedCall('Could not start video. Please try again.');
             }
         });
-
-        socket.on('signal', async (data) => {
-            if (!peerConnection) return;
-            const signal = data.signal;
-            try {
-                if (signal.type === 'offer') {
-                    await peerConnection.setRemoteDescription(new RTCSessionDescription(signal));
-                    const answer = await peerConnection.createAnswer();
-                    await peerConnection.setLocalDescription(answer);
-                    socket.emit('signal', { room: currentRoom, signal: answer });
-                } else if (signal.type === 'answer') {
-                    await peerConnection.setRemoteDescription(new RTCSessionDescription(signal));
-                } else if (signal.candidate) {
-                    await peerConnection.addIceCandidate(new RTCIceCandidate(signal));
+        socket.on('signal', data => {
+            const pc = peerConnection;
+            const room = data?.room;
+            if (!pc || !currentPeer(pc,room) || !data.signal) return;
+            signalChain = signalChain.then(async () => {
+                if (!currentPeer(pc,room)) return;
+                const signal = data.signal;
+                try {
+                    if (signal.type==='offer' || signal.type==='answer') {
+                        await pc.setRemoteDescription(signal);
+                        if (!currentPeer(pc,room)) return;
+                        const candidates = pendingIce;
+                        pendingIce = [];
+                        for (const candidate of candidates) {
+                            try { await pc.addIceCandidate(candidate); } catch (_) {}
+                        }
+                        if (signal.type==='offer' && currentPeer(pc,room)) {
+                            const answer = await pc.createAnswer();
+                            if (!currentPeer(pc,room)) return;
+                            await pc.setLocalDescription(answer);
+                            if (currentPeer(pc,room)&&socket.connected) socket.emit('signal',{room,signal:pc.localDescription.toJSON()});
+                        }
+                    } else if (typeof signal.candidate==='string') {
+                        if (!pc.remoteDescription) {
+                            if (pendingIce.length < 100) pendingIce.push(signal);
+                        } else { try { await pc.addIceCandidate(signal); } catch (_) {} }
+                    }
+                } catch (err) {
+                    if (currentPeer(pc,room)) finishFailedCall('Could not negotiate video. Please try again.');
                 }
-            } catch (e) {}
+            });
         });
-
-        socket.on('partner_left', () => {
-            setStatus('Stranger left', 'error');
-            showToast('Stranger left', 2000, 'error');
+        socket.on('partner_left', data => {
+            if (data?.room !== currentRoom) return;
             cleanupAfterPartnerLeft();
+            showToast('Partner left. Your camera and microphone are stopped.', 2500, 'error');
         });
-
-        socket.on('report_confirmed', () => showToast('Report submitted. Thanks!', 3000, 'success'));
-        socket.on('reported', () => { showToast('Session ended', 2000, 'error'); cleanupAfterPartnerLeft(); });
+        socket.on('reported', data => {
+            if (data?.room !== currentRoom) return;
+            cleanupAfterPartnerLeft();
+            showToast('Session ended. Your camera and microphone are stopped.', 2500, 'error');
+        });
 
         function cleanupAfterPartnerLeft() {
-            if (dataChannel) { try { dataChannel.close(); } catch(e) {} dataChannel = null; }
-            if (peerConnection) { peerConnection.close(); peerConnection = null; }
-            remoteVideo.classList.add('blurred');
-            setTimeout(() => { remoteVideo.srcObject = null; remoteVideo.classList.remove('blurred'); }, 300);
-            isConnected = false;
-            isSearching = false;
+            flowEpoch++;
+            clearTimeout(connectionTimer);
+            clearTimeout(disconnectTimer);
+            const oldChannel = dataChannel, oldPeer=peerConnection;
+            dataChannel = null;
+            peerConnection = null;
             currentRoom = null;
-            startBtn.disabled = false;
-            startBtn.innerHTML = '📞';
-            startBtn.dataset.label = 'Start';
-            endBtn.disabled = true;
-            endBtn.dataset.label = 'End';
-            endBtn.setAttribute('aria-label', 'End call');
-            reportBtn.disabled = true;
+            if (oldChannel) { try { oldChannel.close(); } catch (_) {} }
+            if (oldPeer) { try { oldPeer.close(); } catch (_) {} }
+            pendingIce=[];
+            signalChain=Promise.resolve();
+            remoteVideo.srcObject = null;
+            remoteVideo.classList.remove('blurred','mirrored');
+            isConnected=false;
+            isSearching=false;
+            stopLocalMedia();
+            startBtn.disabled=!consentAccepted;
+            startBtn.innerHTML='📞';
+            startBtn.dataset.label='Start';
+            endBtn.disabled=true;
+            endBtn.dataset.label='End';
+            endBtn.setAttribute('aria-label','End call');
+            reportBtn.disabled=true;
+            reportModal.classList.add('hidden');
             enableChat(false);
+            chatInput.value='';
+            chatMessages.innerHTML='';
+            unreadCount=0;
+            updateBadge();
+            clearTimeout(typingTimeout);
             typingIndicator.classList.remove('active');
             emojiPicker.classList.remove('show');
             speakingIndicator.classList.remove('active');
-            strangerMuted = false;
-            remoteMirrored = false;
+            strangerMuted=false;
+            remoteMirrored=false;
             muteStrangerBtn.classList.remove('active');
             mirrorBtn.classList.remove('active');
+            ['muteStrangerBtn','mirrorBtn','qualityBtn'].forEach(id=>document.getElementById(id).classList.remove('visible'));
             stopTimer();
-            showPlaceholder(true, 'Tap Start to find someone new.');
-            setStatus('Ready to chat');
+            showPlaceholder(true,'Tap Start to start your camera and find someone new.');
+            setStatus('Ready · camera/mic stopped');
+            addSystemMessage('Your camera and microphone are stopped.');
+        }
+
+        function finishFailedCall(message) {
+            endCall();
+            setStatus('Video unavailable','error');
+            showToast(message,5000,'error');
         }
 
         // ===== Report =====
         reportBtn.onclick = () => {
-            if (!isConnected) return;
+            if (!currentRoom || !socket.connected) return;
             selectedReportReason = null;
             reportConfirmBtn.disabled = true;
-            document.querySelectorAll('.report-reason').forEach(el => el.classList.remove('selected'));
+            document.querySelectorAll('.report-reason').forEach(el => {el.classList.remove('selected');el.setAttribute('aria-pressed','false');});
             reportModal.classList.remove('hidden');
         };
 
         reportReasons.addEventListener('click', (e) => {
             const btn = e.target.closest('.report-reason');
             if (!btn) return;
-            document.querySelectorAll('.report-reason').forEach(el => el.classList.remove('selected'));
+            document.querySelectorAll('.report-reason').forEach(el => {el.classList.remove('selected');el.setAttribute('aria-pressed','false');});
             btn.classList.add('selected');
+            btn.setAttribute('aria-pressed','true');
             selectedReportReason = btn.dataset.reason;
             reportConfirmBtn.disabled = false;
         });
 
         reportConfirmBtn.onclick = () => {
-            if (!selectedReportReason) return;
-            const reportRoom = currentRoom;
-            if (!reportRoom) return;
-            reportConfirmBtn.disabled = true;
-            // End this local call immediately, but only confirm report delivery after server ACK.
-            reportModal.classList.add('hidden');
-            socket.timeout(5000).emit('report_user', { room: reportRoom, reason: selectedReportReason }, (err, response) => {
-                if (!isSearching && !isConnected) startBtn.disabled = false;
-                if (!err && response && response.ok) {
-                    reportThanksModal.classList.remove('hidden');
-                } else {
-                    showToast('Report could not be confirmed. Your call has ended.', 4000, 'error');
-                }
-            });
+            if (!selectedReportReason || !currentRoom) return;
+            const reportRoom=currentRoom, reason=selectedReportReason;
+            reportConfirmBtn.disabled=true;
+            const report = socketAck('report_user',{room:reportRoom,reason});
             cleanupAfterPartnerLeft();
-            startBtn.disabled = true;
+            const reportEpoch=flowEpoch;
+            startBtn.disabled=true;
+            report.then(() => {
+                if (flowEpoch!==reportEpoch) return;
+                startBtn.disabled=false;
+                reportThanksModal.classList.remove('hidden');
+                reportThanksOk.focus();
+            }).catch(() => {
+                if (flowEpoch!==reportEpoch) return;
+                startBtn.disabled=false;
+                // Best effort room termination on a rejected report.
+                if (socket.connected) socket.emit('leave_room',{room:reportRoom});
+                showToast('Report could not be confirmed. Your call has ended.',4000,'error');
+            });
         };
 
         reportCancelBtn.onclick = () => { reportModal.classList.add('hidden'); selectedReportReason = null; };
@@ -1814,29 +1939,43 @@
 
         // ===== Main =====
         async function startSearching() {
-            if (isSearching || isConnected) return;
-            if (!localStream) { const ok = await requestPermissions(); if (!ok) return; }
-            isSearching = true;
-            startBtn.disabled = true;
-            endBtn.disabled = false;
-            endBtn.dataset.label = 'Cancel';
-            endBtn.setAttribute('aria-label', 'Cancel search');
-            startBtn.innerHTML = '⏳';
-            startBtn.dataset.label = 'Finding';
-            setStatus('Searching...', 'searching');
-            showPlaceholder(true, 'Finding someone with your interests…');
-            socket.timeout(5000).emit('find_partner', { tag: selectedTag }, (err, response) => {
-                if ((err || !response || !response.ok) && isSearching && !isConnected) {
-                    socket.emit('cancel_search');
-                    cleanupAfterPartnerLeft();
-                    showToast('Search could not be confirmed. Please reconnect and try again.', 3000, 'error');
+            if (!consentAccepted || isSearching || isConnected || currentRoom) return;
+            const epoch=++flowEpoch;
+            isSearching=true;
+            startBtn.disabled=true;
+            endBtn.disabled=false;
+            endBtn.dataset.label='Cancel';
+            endBtn.setAttribute('aria-label','Cancel search');
+            startBtn.innerHTML='⏳';
+            startBtn.dataset.label='Finding';
+            setStatus('Preparing connection…','searching');
+            showPlaceholder(true,'Preparing camera and connection…');
+            try {
+                if (!localStream && !(await requestPermissions())) throw new Error('Media unavailable');
+                if (epoch!==flowEpoch) return;
+                await prepareSignaling(epoch);
+                if (epoch!==flowEpoch) return;
+                if (!rtcRelay) {
+                    addSystemMessage('Direct-only connection: no relay available. Some networks may not connect.');
+                    showToast('Direct-only connection. Some networks may not connect.',3500);
                 }
-            });
+                setStatus(rtcRelay?'Searching…':'Searching · direct only','searching');
+                showPlaceholder(true,'Finding someone with your interests…');
+                await socketAck('find_partner',{tag:selectedTag});
+            } catch (err) {
+                if (epoch!==flowEpoch || currentRoom) return;
+                if (socket.connected) socket.emit('cancel_search');
+                cleanupAfterPartnerLeft();
+                setStatus('Could not start search','error');
+                showToast('Could not start. Check your connection and camera/microphone permissions.',4000,'error');
+            }
         }
 
         function endCall() {
-            if (currentRoom) socket.emit('leave_room', { room: currentRoom });
-            else if (isSearching) socket.emit('cancel_search');
+            if(socket.connected) {
+                if(currentRoom) socket.emit('leave_room',{room:currentRoom});
+                else if(isSearching) socket.emit('cancel_search');
+            } else socket.disconnect();
             cleanupAfterPartnerLeft();
         }
 
@@ -1894,7 +2033,6 @@
         chatSendBtn.onclick = sendChatMessage;
         muteStrangerBtn.onclick = toggleMuteStranger;
         mirrorBtn.onclick = toggleMirror;
-        screenshotBtn.onclick = takeScreenshot;
         qualityBtn.onclick = cycleQuality;
 
         emojiBtn.onclick = (e) => { e.stopPropagation(); emojiPicker.classList.toggle('show'); };
@@ -1907,16 +2045,22 @@
 
         // Keyboard shortcuts
         document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const dialog = document.querySelector('.modal:not(.hidden)');
+                if (dialog && [safetyModal,themeModal,reportModal].includes(dialog)) {dialog.classList.add('hidden'); return;}
+                if (!dialog && (currentRoom || isSearching || isConnected)) {endCall(); return;}
+            }
             if (e.target.matches('input, button, textarea, select, a') || document.querySelector('.modal:not(.hidden)')) return;
             if (e.code === 'Space' && !e.repeat) { e.preventDefault(); toggleMicrophone(); }
-            else if (e.key === 'n' || e.key === 'N') { if (isConnected) { endCall(); setTimeout(startSearching, 400); } }
+            else if (e.key === 'n' || e.key === 'N') { if (currentRoom) { endCall(); setTimeout(startSearching, 400); } }
             else if (e.key === 'Escape') { if (isConnected || isSearching || currentRoom) endCall(); }
         });
 
         window.addEventListener('beforeunload', () => {
-            if (localStream) localStream.getTracks().forEach(t => t.stop());
+            stopLocalMedia();
             if (peerConnection) peerConnection.close();
-            if (currentRoom) socket.emit('leave_room', { room: currentRoom });
+            if (socket.connected && currentRoom) socket.emit('leave_room', { room: currentRoom });
+            socket.disconnect();
         });
 
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -1927,14 +2071,41 @@
 
         addSystemMessage('Welcome! Pick an interest and tap Start to begin.');
 
+        // Keep keyboard focus inside the currently visible dialog.
+        const shell = document.querySelector('.shell');
+        let activeModal = null, previousFocus = null;
+        function trackModal() {
+            const visible = [...document.querySelectorAll('.modal:not(.hidden)')].pop() || null;
+            if (visible===activeModal) return;
+            if (visible) {
+                if (!activeModal) previousFocus=document.activeElement;
+                shell.inert=true;
+                (visible.querySelector('button:not([disabled])')||visible).focus();
+            } else {
+                shell.inert=false;
+                if (previousFocus && !previousFocus.disabled && previousFocus.isConnected && previousFocus.offsetParent!==null) previousFocus.focus();
+                else startBtn.focus();
+            }
+            activeModal=visible;
+        }
+        new MutationObserver(trackModal).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
+        document.addEventListener('keydown',event=>{
+            if (event.key!=='Tab' || !activeModal) return;
+            const items=[...activeModal.querySelectorAll('button:not([disabled]),input:not([disabled]),a[href]')];
+            if(!items.length)return;
+            if(event.shiftKey && document.activeElement===items[0]){event.preventDefault();items.at(-1).focus();}
+            else if(!event.shiftKey && document.activeElement===items.at(-1)){event.preventDefault();items[0].focus();}
+        });
+
         // ===== Init =====
-        (async function init() {
+        (function init() {
             applyTheme();
+            stopLocalMedia();
             checkAgeGate();
             initEmojiPicker();
-            setStatus('Loading TURN...');
-            rtcConfig = await buildRtcConfig();
-            console.log('Ready');
+            setStatus('Confirm adult eligibility to continue');
+            ageConfirmBtn.focus();
+            trackModal();
         })();
     </script>
 </body>

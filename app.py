@@ -1,15 +1,19 @@
 from flask import Flask, render_template, request, send_from_directory, jsonify
 from flask_socketio import SocketIO, emit, join_room
+from socketio.exceptions import ConnectionRefusedError
 from datetime import datetime, timedelta
 from collections import defaultdict, deque
 from threading import RLock
 from functools import wraps
+from urllib.request import urlopen
+from urllib.parse import urlencode
+import re, time, http.client, ipaddress
 import uuid, json, os, secrets
 
 app = Flask(__name__, static_folder='templates/static', static_url_path='/static')
-app.config['SECRET_KEY'] = 'random-video-chat-secret'
+app.config['SECRET_KEY'] = os.environ.get('SODI_SECRET_KEY') or secrets.token_urlsafe(32)
 
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+socketio = SocketIO(app, async_mode='threading', max_http_buffer_size=128 * 1024)
 
 # ============================================================
 # Config & persistent storage
@@ -19,20 +23,28 @@ STATS_FILE = 'stats.json'
 
 # Auto-generate a random admin password on first run
 ADMIN_PASSWORD_FILE = 'admin_config.json'
-if os.path.exists(ADMIN_PASSWORD_FILE):
+_configured_admin = os.environ.get('SODI_ADMIN_PASSWORD')
+if _configured_admin:
+    ADMIN_PASSWORD = _configured_admin
+elif os.path.exists(ADMIN_PASSWORD_FILE):
     with open(ADMIN_PASSWORD_FILE) as f:
         ADMIN_PASSWORD = json.load(f).get('password')
 else:
     ADMIN_PASSWORD = secrets.token_urlsafe(12)
     with open(ADMIN_PASSWORD_FILE, 'w') as f:
         json.dump({'password': ADMIN_PASSWORD}, f)
-    print(f'🔑 ADMIN PASSWORD (save this!): {ADMIN_PASSWORD}')
-    print(f'🔗 Admin URL: /admin?pw={ADMIN_PASSWORD}')
+    print('Admin credential created in local runtime storage.')
 
 # ============================================================
 # In-memory runtime state
 # ============================================================
 room_lock = RLock()
+ice_lock = RLock()
+accepted_sids = set()
+connected_ips = {}
+CONSENT_VERSION = 1
+ALLOWED_TAGS = frozenset(("any","music","gaming","movies","justchat","english","hindi","spanish","french","arabic"))
+_ice_cache = {"expires": 0, "servers": [], "relay": False}
 
 def _serialized_rooms(handler):
     @wraps(handler)
@@ -91,6 +103,8 @@ def save_bans(bans):
 bans = load_bans()  # ip -> {reason, until, ts}
 
 def is_banned(ip):
+    if ip == 'unknown':
+        return False
     entry = bans.get(ip)
     if not entry:
         return False
@@ -108,11 +122,17 @@ def is_banned(ip):
         return False
 
 def get_client_ip():
-    # Render passes real IP via X-Forwarded-For
-    fwd = request.headers.get('X-Forwarded-For', '')
-    if fwd:
-        return fwd.split(',')[0].strip()
-    return request.remote_addr or 'unknown'
+    # On Render's Cloudflare ingress, use the edge-controlled header, never
+    # trust a caller-controlled leftmost X-Forwarded-For entry. If ingress
+    # metadata is absent, do not pretend the proxy's IP identifies a visitor.
+    if os.environ.get('RENDER', '').lower() == 'true':
+        candidate = request.headers.get('CF-Connecting-IP', '')
+    else:
+        candidate = request.remote_addr or ''
+    try:
+        return str(ipaddress.ip_address(candidate.strip()))
+    except ValueError:
+        return 'unknown'
 
 
 # ============================================================
@@ -268,12 +288,13 @@ def icons(filename):
 # Socket: connection lifecycle
 # ============================================================
 @socketio.on('connect')
+@_serialized_rooms
 def handle_connect():
     ip = get_client_ip()
     if is_banned(ip):
-        emit('banned', {'reason': bans[ip]['reason']})
-        return False  # reject connection
+        raise ConnectionRefusedError('banned')
 
+    connected_ips[request.sid] = ip
     analytics['total_connections'] += 1
     analytics['online_now'] += 1
     analytics['peak_online'] = max(analytics['peak_online'], analytics['online_now'])
@@ -283,14 +304,84 @@ def handle_connect():
     analytics['daily_active'][today] += 1
     analytics['unique_ips_today'].add(ip)
 
-    print(f'[+] {request.sid} connected (ip: {ip}). Online: {analytics["online_now"]}')
+    print(f'[+] Session connected. Online: {analytics["online_now"]}')
+
+
+@socketio.on('accept_rules')
+@_serialized_rooms
+def accept_rules(data):
+    # This is explicit self-attestation, not identity/age verification.
+    if not isinstance(data, dict) or data.get('adult') is not True or data.get('rules') is not True or data.get('version') != CONSENT_VERSION:
+        return {'ok': False, 'reason': 'consent_required'}
+    if request.sid not in connected_ips or is_banned(connected_ips[request.sid]):
+        return {'ok': False, 'reason': 'banned'}
+    accepted_sids.add(request.sid)
+    return {'ok': True, 'version': CONSENT_VERSION}
+
+
+def _ice_configuration():
+    """Obtain only ICE credentials, never disclose the provider API key."""
+    fallback = [] if os.environ.get('SODI_DISABLE_STUN') == '1' else [
+        {'urls': 'stun:stun.l.google.com:19302'},
+        {'urls': 'stun:stun1.l.google.com:19302'},
+    ]
+    key = os.environ.get('SODI_TURN_API_KEY', '').strip()
+    name = os.environ.get('SODI_TURN_APP_NAME', 'sodi').strip().lower()
+    if not key or not re.fullmatch(r'[a-z0-9-]{1,63}', name):
+        return {'ok': True, 'iceServers': fallback, 'relay': False}
+    with ice_lock:
+        if _ice_cache['expires'] > time.monotonic():
+            return {'ok': True, 'iceServers': _ice_cache['servers'], 'relay': _ice_cache['relay']}
+        try:
+            url = f'https://{name}.metered.live/api/v1/turn/credentials?' + urlencode({'apiKey': key})
+            with urlopen(url, timeout=5) as response:
+                payload = json.loads(response.read(65536))
+            if not isinstance(payload, list):
+                raise ValueError('Invalid ICE response')
+            servers = []
+            relay = False
+            for server in payload[:20]:
+                if not isinstance(server, dict):
+                    continue
+                urls = server.get('urls')
+                urls = [urls] if isinstance(urls, str) else urls
+                if not isinstance(urls, list):
+                    continue
+                urls = [u for u in urls[:10] if isinstance(u, str) and u.startswith(('stun:', 'stuns:', 'turn:', 'turns:'))]
+                if not urls:
+                    continue
+                item = {'urls': urls}
+                if any(u.startswith(('turn:', 'turns:')) for u in urls):
+                    if not isinstance(server.get('username'), str) or not isinstance(server.get('credential'), str):
+                        continue
+                    item.update(username=server['username'], credential=server['credential'])
+                    relay = True
+                servers.append(item)
+            if relay:
+                _ice_cache.update(expires=time.monotonic()+120, servers=servers, relay=True)
+                return {'ok': True, 'iceServers': servers, 'relay': True}
+        except (OSError, ValueError, TypeError, http.client.HTTPException):
+            # Do not log query URLs or provider keys.
+            pass
+        _ice_cache.update(expires=time.monotonic()+30, servers=fallback, relay=False)
+    return {'ok': True, 'iceServers': fallback, 'relay': False}
+
+
+@socketio.on('ice_config')
+def handle_ice_config():
+    with room_lock:
+        if request.sid not in accepted_sids:
+            return {'ok': False, 'reason': 'consent_required'}
+    return _ice_configuration()
 
 
 @socketio.on('disconnect')
 @_serialized_rooms
 def handle_disconnect():
     user_sid = request.sid
-    analytics['online_now'] = max(0, analytics['online_now'] - 1)
+    accepted_sids.discard(user_sid)
+    if connected_ips.pop(user_sid, None) is not None:
+        analytics['online_now'] = max(0, analytics['online_now'] - 1)
 
     waiting_users[:] = [u for u in waiting_users if u['sid'] != user_sid]
 
@@ -299,7 +390,7 @@ def handle_disconnect():
         if user_sid in room['users']:
             room_to_remove = room_id
             partner_sid = room['users'][0] if room['users'][1] == user_sid else room['users'][1]
-            emit('partner_left', to=partner_sid)
+            emit('partner_left', {'room': room_id}, to=partner_sid)
             break
 
     if room_to_remove:
@@ -323,6 +414,7 @@ def _finalize_room(room_id):
     analytics['total_sessions'] += 1
     chat_history.pop(room_id, None)
     del rooms[room_id]
+    socketio.server.close_room(room_id, namespace='/')
 
 
 # ============================================================
@@ -332,10 +424,14 @@ def _finalize_room(room_id):
 @_serialized_rooms
 def handle_find_partner(data):
     user_sid = request.sid
+    if user_sid not in accepted_sids:
+        return {'ok': False, 'reason': 'consent_required'}
+    if is_banned(connected_ips.get(user_sid, 'unknown')):
+        return {'ok': False, 'reason': 'banned'}
     if any(user_sid in room['users'] for room in rooms.values()):
         return {'ok': False}
     tag = data.get('tag', 'any') if isinstance(data, dict) else 'any'
-    if not isinstance(tag, str) or not (1 <= len(tag) <= 40):
+    if not isinstance(tag, str) or tag not in ALLOWED_TAGS:
         return {'ok': False}
     print(f'[?] {user_sid} looking for partner (tag: {tag})')
 
@@ -343,6 +439,7 @@ def handle_find_partner(data):
 
     partner_entry = None
     partner_index = -1
+    waiting_users[:] = [u for u in waiting_users if u['sid'] in accepted_sids and not is_banned(connected_ips.get(u['sid'], 'unknown'))]
     for i, u in enumerate(waiting_users):
         if tag == 'any' or u['tag'] == 'any' or u['tag'] == tag:
             partner_entry = u
@@ -381,6 +478,7 @@ def handle_find_partner(data):
 @_serialized_rooms
 def handle_cancel_search():
     waiting_users[:] = [u for u in waiting_users if u['sid'] != request.sid]
+    return {'ok': True}
 
 
 # ============================================================
@@ -394,7 +492,7 @@ def handle_signal(data):
         return {'ok': False}
     users = room['users']
     partner_sid = users[0] if users[1] == request.sid else users[1]
-    emit('signal', {'signal': data['signal']}, to=partner_sid)
+    emit('signal', {'room': room_id, 'signal': data['signal']}, to=partner_sid)
     return {'ok': True}
 
 
@@ -406,7 +504,7 @@ def handle_leave_room(data):
         return {'ok': False}
     users = room['users']
     partner_sid = users[0] if users[1] == request.sid else users[1]
-    emit('partner_left', to=partner_sid)
+    emit('partner_left', {'room': room_id}, to=partner_sid)
     _finalize_room(room_id)
     return {'ok': True}
 
@@ -448,7 +546,11 @@ def handle_report(data):
     if not isinstance(reason, str) or reason not in REPORT_REASONS:
         return {'ok': False}
 
+    partner_sid = next(sid for sid in room['users'] if sid != user_sid)
     report_entry = {
+        'report_id': str(uuid.uuid4()),
+        'reported_session': partner_sid,
+        'reported_ip': connected_ips.get(partner_sid, 'unknown'),
         'reporter': user_sid,
         'reporter_ip': get_client_ip(),
         'room': room_id,
@@ -458,18 +560,17 @@ def handle_report(data):
         'chat_snippet': chat_history.get(room_id, [])[-10:]
     }
     reports.append(report_entry)
+    del reports[:-200]
     analytics['total_reports'] += 1
 
-    users = room['users']
-    partner_sid = users[0] if users[1] == user_sid else users[1]
-    emit('reported', {'by': user_sid}, to=partner_sid)
-    emit('report_confirmed', to=user_sid)
+    emit('reported', {'room': room_id}, to=partner_sid)
+    emit('report_confirmed', {'room': room_id}, to=user_sid)
     _finalize_room(room_id)
     return {'ok': True}
 
 
 if __name__ == '__main__':
     print('🚀 Starting Random Video Chat server...')
-    print(f'🔑 Admin: http://localhost:5000/admin?pw={ADMIN_PASSWORD}')
+    print('Admin dashboard requires the configured credential.')
     print('🌍 App:   http://localhost:5000')
     socketio.run(app, host='0.0.0.0', port=5000, debug=True, allow_unsafe_werkzeug=True)
