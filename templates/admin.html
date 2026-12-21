@@ -255,6 +255,7 @@
         <!-- Recent reports -->
         <div class="section">
             <h2>🚨 Recent Reports</h2>
+            <p style="font-size:12px;color:#a8b5cb;margin-bottom:12px">Endpoint addresses can be shared or unavailable. Reports are allegations for review, not proof of wrongdoing or automatic bans.</p>
             <div id="reportsContainer">
                 <div class="empty">No reports yet</div>
             </div>
@@ -332,7 +333,7 @@
                         <th>Time</th>
                         <th>Reason</th>
                         <th>Tag</th>
-                        <th>Reporter IP</th>
+                        <th>Reporter IP</th><th>Reported endpoint</th>
                         <th>Action</th>
                     </tr></thead>
                     <tbody>
@@ -341,7 +342,7 @@
                             <td>${new Date(r.ts).toLocaleString()}</td>
                             <td><span class="badge ${badgeReasons.has(r.reason) ? r.reason : "other"}">${escapeHtml(r.reason)}</span></td>
                             <td>${escapeHtml(r.tag)}</td>
-                            <td>${escapeHtml(r.reporter_ip || '—')}</td>
+                            <td>${escapeHtml(r.reporter_ip || '—')}</td><td>${escapeHtml(r.reported_ip || 'unknown')}</td>
                             <td>—</td>
                         </tr>
                     `).join('')}
