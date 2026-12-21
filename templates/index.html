@@ -1792,10 +1792,21 @@
 
         reportConfirmBtn.onclick = () => {
             if (!selectedReportReason) return;
-            socket.emit('report_user', { room: currentRoom, reason: selectedReportReason });
+            const reportRoom = currentRoom;
+            if (!reportRoom) return;
+            reportConfirmBtn.disabled = true;
+            // End this local call immediately, but only confirm report delivery after server ACK.
             reportModal.classList.add('hidden');
-            reportThanksModal.classList.remove('hidden');
+            socket.timeout(5000).emit('report_user', { room: reportRoom, reason: selectedReportReason }, (err, response) => {
+                if (!isSearching && !isConnected) startBtn.disabled = false;
+                if (!err && response && response.ok) {
+                    reportThanksModal.classList.remove('hidden');
+                } else {
+                    showToast('Report could not be confirmed. Your call has ended.', 4000, 'error');
+                }
+            });
             cleanupAfterPartnerLeft();
+            startBtn.disabled = true;
         };
 
         reportCancelBtn.onclick = () => { reportModal.classList.add('hidden'); selectedReportReason = null; };
@@ -1814,7 +1825,13 @@
             startBtn.dataset.label = 'Finding';
             setStatus('Searching...', 'searching');
             showPlaceholder(true, 'Finding someone with your interests…');
-            socket.emit('find_partner', { tag: selectedTag });
+            socket.timeout(5000).emit('find_partner', { tag: selectedTag }, (err, response) => {
+                if ((err || !response || !response.ok) && isSearching && !isConnected) {
+                    socket.emit('cancel_search');
+                    cleanupAfterPartnerLeft();
+                    showToast('Search could not be confirmed. Please reconnect and try again.', 3000, 'error');
+                }
+            });
         }
 
         function endCall() {

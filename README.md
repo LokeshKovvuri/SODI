@@ -229,3 +229,5 @@ matchmaking and local files for admin configuration and bans. Deployments
 restart active sessions; a host with ephemeral storage may also reset local
 moderation configuration. Use durable, private storage and managed secrets
 before relying on the moderation dashboard in production.
+
+Room events are server-authorized: only active members may signal, leave, append a chat log, or report their partner. Report reasons are validated, repeat reports after room closure are denied, and the reporting UI only displays success after the server acknowledges receipt. Call media closes locally even when report delivery cannot be verified. These are targeted safeguards, not comprehensive moderation or a guarantee of video/chat safety.
