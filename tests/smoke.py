@@ -14,6 +14,8 @@ class SmokeTests(unittest.TestCase):
         cls.before = Path.cwd()
         cls.temp = tempfile.TemporaryDirectory()
         os.chdir(cls.temp.name)
+        # Never print or inspect a real admin credential; this is an isolated test value.
+        Path('admin_config.json').write_text('{"password":"test-only-admin"}')
         from app import app, socketio, ADMIN_PASSWORD
         cls.app, cls.socketio, cls.password = app, socketio, ADMIN_PASSWORD
 
@@ -55,6 +57,41 @@ class SmokeTests(unittest.TestCase):
         finally:
             a.disconnect()
             b.disconnect()
+
+    def test_cross_room_events_and_report_ack(self):
+        a, b, outsider = [self.socketio.test_client(self.app) for _ in range(3)]
+        try:
+            a.emit('find_partner', {'tag': 'safety-test'})
+            b.emit('find_partner', {'tag': 'safety-test'})
+            room = next(e for e in a.get_received() if e['name'] == 'matched')['args'][0]['room']
+            b.get_received()
+            base = self.app.test_client().get('/health').json['reports_session']
+            self.assertEqual(a.emit('find_partner', {'tag':'any'}, callback=True), {'ok': False})
+            for event, data in (
+                ('signal', {'room': room, 'signal': {'type': 'offer', 'sdp': 'test'}}),
+                ('leave_room', {'room': room}),
+                ('chat_log', {'room': room, 'text': 'injected'}),
+                ('report_user', {'room': room, 'reason': 'spam'}),
+            ):
+                with self.subTest(event=event):
+                    self.assertEqual(outsider.emit(event, data, callback=True), {'ok': False})
+                    self.assertEqual(outsider.emit(event, {'room': []}, callback=True), {'ok': False})
+            self.assertEqual([], a.get_received())
+            self.assertEqual([], b.get_received())
+            self.assertEqual(base, self.app.test_client().get('/health').json['reports_session'])
+            self.assertEqual(a.emit('chat_log', {'room':room, 'text':'valid test'}, callback=True), {'ok':True})
+            self.assertEqual(a.emit('report_user', {'room':room, 'reason':[]}, callback=True), {'ok':False})
+            self.assertEqual(a.emit('report_user', {'room':room, 'reason':'spam'}, callback=True), {'ok':True})
+            self.assertTrue(any(e['name']=='report_confirmed' for e in a.get_received()))
+            self.assertTrue(any(e['name']=='reported' for e in b.get_received()))
+            self.assertEqual(a.emit('report_user', {'room':room, 'reason':'spam'}, callback=True), {'ok':False})
+            self.assertEqual(base+1, self.app.test_client().get('/health').json['reports_session'])
+            report = self.app.test_client().get('/api/admin/stats',query_string={'pw':self.password}).json['recent_reports'][0]
+            self.assertEqual([m['text'] for m in report['chat_snippet']],['valid test'])
+        finally:
+            a.disconnect()
+            b.disconnect()
+            outsider.disconnect()
 
 if __name__ == '__main__':
     unittest.main()

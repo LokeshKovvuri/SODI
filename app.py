@@ -2,6 +2,8 @@ from flask import Flask, render_template, request, send_from_directory, jsonify
 from flask_socketio import SocketIO, emit, join_room
 from datetime import datetime, timedelta
 from collections import defaultdict, deque
+from threading import RLock
+from functools import wraps
 import uuid, json, os, secrets
 
 app = Flask(__name__, static_folder='templates/static', static_url_path='/static')
@@ -30,6 +32,27 @@ else:
 # ============================================================
 # In-memory runtime state
 # ============================================================
+room_lock = RLock()
+
+def _serialized_rooms(handler):
+    @wraps(handler)
+    def guarded(*args, **kwargs):
+        with room_lock:
+            return handler(*args, **kwargs)
+    return guarded
+
+def _member_room(data):
+    # A room identifier is not a capability. Only connected room members may operate on it.
+    if not isinstance(data, dict):
+        return None, None
+    room_id = data.get('room')
+    if not isinstance(room_id, str):
+        return None, None
+    room = rooms.get(room_id)
+    if room is None or request.sid not in room['users']:
+        return None, None
+    return room_id, room
+
 waiting_users = []       # list of {sid, tag}
 rooms = {}               # room_id -> {'users': [s1, s2], 'tag': str, 'started': ts}
 reports = []             # recent reports (session-only)
@@ -264,6 +287,7 @@ def handle_connect():
 
 
 @socketio.on('disconnect')
+@_serialized_rooms
 def handle_disconnect():
     user_sid = request.sid
     analytics['online_now'] = max(0, analytics['online_now'] - 1)
@@ -305,9 +329,14 @@ def _finalize_room(room_id):
 # Socket: matchmaking
 # ============================================================
 @socketio.on('find_partner')
+@_serialized_rooms
 def handle_find_partner(data):
     user_sid = request.sid
-    tag = (data or {}).get('tag', 'any')
+    if any(user_sid in room['users'] for room in rooms.values()):
+        return {'ok': False}
+    tag = data.get('tag', 'any') if isinstance(data, dict) else 'any'
+    if not isinstance(tag, str) or not (1 <= len(tag) <= 40):
+        return {'ok': False}
     print(f'[?] {user_sid} looking for partner (tag: {tag})')
 
     waiting_users[:] = [u for u in waiting_users if u['sid'] != user_sid]
@@ -345,9 +374,11 @@ def handle_find_partner(data):
     else:
         waiting_users.append({'sid': user_sid, 'tag': tag})
         emit('waiting', {'tag': tag})
+    return {'ok': True}
 
 
 @socketio.on('cancel_search')
+@_serialized_rooms
 def handle_cancel_search():
     waiting_users[:] = [u for u in waiting_users if u['sid'] != request.sid]
 
@@ -356,79 +387,85 @@ def handle_cancel_search():
 # Socket: signaling
 # ============================================================
 @socketio.on('signal')
+@_serialized_rooms
 def handle_signal(data):
-    room_id = data.get('room')
-    signal_data = data.get('signal')
-    if room_id and room_id in rooms:
-        users = rooms[room_id]['users']
-        partner_sid = users[0] if users[1] == request.sid else users[1]
-        emit('signal', {'signal': signal_data}, to=partner_sid)
+    room_id, room = _member_room(data)
+    if room is None or not isinstance(data.get('signal'), dict):
+        return {'ok': False}
+    users = room['users']
+    partner_sid = users[0] if users[1] == request.sid else users[1]
+    emit('signal', {'signal': data['signal']}, to=partner_sid)
+    return {'ok': True}
 
 
 @socketio.on('leave_room')
+@_serialized_rooms
 def handle_leave_room(data):
-    user_sid = request.sid
-    room_id = data.get('room')
-    if room_id and room_id in rooms:
-        users = rooms[room_id]['users']
-        partner_sid = users[0] if users[1] == user_sid else users[1]
-        emit('partner_left', to=partner_sid)
-        _finalize_room(room_id)
+    room_id, room = _member_room(data)
+    if room is None:
+        return {'ok': False}
+    users = room['users']
+    partner_sid = users[0] if users[1] == request.sid else users[1]
+    emit('partner_left', to=partner_sid)
+    _finalize_room(room_id)
+    return {'ok': True}
 
 
 # ============================================================
 # Socket: chat history log
 # ============================================================
 @socketio.on('chat_log')
+@_serialized_rooms
 def handle_chat_log(data):
-    room_id = data.get('room')
-    msg = data.get('text', '')[:500]
-    if room_id and room_id in rooms:
-        chat_history[room_id].append({
-            'from': request.sid,
-            'text': msg,
-            'ts': datetime.utcnow().isoformat()
-        })
-        if len(chat_history[room_id]) > 100:
-            chat_history[room_id] = chat_history[room_id][-100:]
+    room_id, room = _member_room(data)
+    if room is None or not isinstance(data.get('text'), str):
+        return {'ok': False}
+    msg = data['text'][:500]
+    chat_history[room_id].append({
+        'from': request.sid,
+        'text': msg,
+        'ts': datetime.utcnow().isoformat()
+    })
+    if len(chat_history[room_id]) > 100:
+        chat_history[room_id] = chat_history[room_id][-100:]
+    return {'ok': True}
 
 
 # ============================================================
 # Socket: report
 # ============================================================
+REPORT_REASONS = frozenset(('nudity', 'harassment', 'minor', 'violence', 'spam', 'other'))
+
+
 @socketio.on('report_user')
+@_serialized_rooms
 def handle_report(data):
     user_sid = request.sid
-    room_id = data.get('room')
-    reason = data.get('reason', 'unspecified')
-    partner_ip = data.get('partner_ip', '')  # optional, sent by client
-
-    tag = rooms.get(room_id, {}).get('tag', 'unknown') if room_id else 'unknown'
-    chat_snippet = chat_history.get(room_id, [])[-10:] if room_id else []
+    room_id, room = _member_room(data)
+    if room is None:
+        return {'ok': False}
+    reason = data.get('reason')
+    if not isinstance(reason, str) or reason not in REPORT_REASONS:
+        return {'ok': False}
 
     report_entry = {
         'reporter': user_sid,
         'reporter_ip': get_client_ip(),
         'room': room_id,
         'reason': reason,
-        'tag': tag,
+        'tag': room['tag'],
         'ts': datetime.utcnow().isoformat(),
-        'chat_snippet': chat_snippet
+        'chat_snippet': chat_history.get(room_id, [])[-10:]
     }
     reports.append(report_entry)
     analytics['total_reports'] += 1
 
-    print(f'[🚨 REPORT] {user_sid} reported partner. Reason: {reason}')
-    print(f'[📊 STATS] Total reports this session: {len(reports)}')
-
-    if room_id and room_id in rooms:
-        users = rooms[room_id]['users']
-        partner_sid = users[0] if users[1] == user_sid else users[1]
-        emit('reported', {'by': user_sid}, to=partner_sid)
-        emit('report_confirmed', to=user_sid)
-        _finalize_room(room_id)
-    else:
-        emit('report_confirmed', to=user_sid)
+    users = room['users']
+    partner_sid = users[0] if users[1] == user_sid else users[1]
+    emit('reported', {'by': user_sid}, to=partner_sid)
+    emit('report_confirmed', to=user_sid)
+    _finalize_room(room_id)
+    return {'ok': True}
 
 
 if __name__ == '__main__':
