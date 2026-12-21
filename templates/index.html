@@ -2,15 +2,15 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover, maximum-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description" content="Random Video Chat - Connect with strangers worldwide">
-    <meta name="theme-color" content="#667eea">
+    <meta name="theme-color" content="#11182a">
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="RandomChat">
-    <title>Random Video Chat</title>
+    <meta name="apple-mobile-web-app-title" content="SODI">
+    <title>SODI | Meet someone new</title>
     <style>
         :root {
             --bg: #0a0a0f;
@@ -881,15 +881,24 @@
             .self-video-wrapper { width: 90px; height: 130px; }
         }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='studio.css') }}">
 </head>
 <body>
-    <div class="app">
+    <div class="shell">
+        <header class="brand-bar">
+            <a class="brand" href="/" aria-label="SODI home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><rect x="4" y="6" width="18" height="20" rx="7" stroke="currentColor" stroke-width="2.2"/><path d="M22 12l6-4v16l-6-4" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="13" cy="16" r="2.6" fill="currentColor"/></svg></span><span>SODI <small>LIVE VIDEO CHAT</small></span></a>
+            <div class="brand-note"><span class="age-badge">18+</span> <span>Be kind. Stay safe.</span></div>
+        </header>
+        <main class="app" aria-label="Video chat studio">
         <div class="video-area">
             <video id="remoteVideo" autoplay playsinline></video>
 
             <div class="video-placeholder" id="videoPlaceholder">
-                <div class="avatar">👤</div>
-                <div class="placeholder-text" id="placeholderText">Pick a topic, then tap 📞</div>
+                <div class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><circle cx="24" cy="20" r="10" stroke="currentColor" stroke-width="2.5"/><path d="M6 48c0-10 8-17 18-17s18 7 18 17M46 18v16M38 26h16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></div>
+                <p class="stage-kicker">A NEW CONNECTION AWAITS</p>
+                <h1>Meet someone new.</h1>
+                <div class="placeholder-text" id="placeholderText" aria-live="polite">Pick a topic, then tap Start.</div>
+                <p class="stage-tip">Never share private information. You can end a chat anytime.</p>
             </div>
 
             <div class="self-video-wrapper" id="selfVideoWrapper">
@@ -915,9 +924,9 @@
             </div>
         </div>
 
-        <div class="right-column">
+        <aside class="right-column" aria-label="Conversation controls">
             <div class="top-bar">
-                <div class="status-pill" id="statusPill">
+                <div class="status-pill" id="statusPill" role="status" aria-live="polite">
                     <span class="status-dot" id="statusDot"></span>
                     <span id="statusText">Ready to start</span>
                 </div>
@@ -926,45 +935,48 @@
                 <button class="icon-btn-top" id="themeBtn" title="Theme">🎨</button>
             </div>
 
-            <div class="tag-selector" id="tagSelector">
-                <button class="tag-chip active" data-tag="any">🎲 Any</button>
-                <button class="tag-chip" data-tag="music">🎵 Music</button>
-                <button class="tag-chip" data-tag="gaming">🎮 Gaming</button>
-                <button class="tag-chip" data-tag="movies">🎬 Movies</button>
-                <button class="tag-chip" data-tag="justchat">💬 Just Chat</button>
-                <button class="tag-chip" data-tag="english">🇬🇧 English</button>
-                <button class="tag-chip" data-tag="hindi">🇮🇳 Hindi</button>
-                <button class="tag-chip" data-tag="spanish">🇪🇸 Spanish</button>
-                <button class="tag-chip" data-tag="french">🇫🇷 French</button>
-                <button class="tag-chip" data-tag="arabic">🇸🇦 Arabic</button>
+            <div class="topic-heading"><strong>Choose an interest</strong><span>Match by topic</span></div>
+            <div class="tag-selector" id="tagSelector" aria-label="Interest topics">
+                <button class="tag-chip active" data-tag="any" aria-pressed="true">🎲 Any</button>
+                <button class="tag-chip" data-tag="music" aria-pressed="false">🎵 Music</button>
+                <button class="tag-chip" data-tag="gaming" aria-pressed="false">🎮 Gaming</button>
+                <button class="tag-chip" data-tag="movies" aria-pressed="false">🎬 Movies</button>
+                <button class="tag-chip" data-tag="justchat" aria-pressed="false">💬 Just Chat</button>
+                <button class="tag-chip" data-tag="english" aria-pressed="false">🇬🇧 English</button>
+                <button class="tag-chip" data-tag="hindi" aria-pressed="false">🇮🇳 Hindi</button>
+                <button class="tag-chip" data-tag="spanish" aria-pressed="false">🇪🇸 Spanish</button>
+                <button class="tag-chip" data-tag="french" aria-pressed="false">🇫🇷 French</button>
+                <button class="tag-chip" data-tag="arabic" aria-pressed="false">🇸🇦 Arabic</button>
             </div>
 
             <div class="chat-area" id="chatArea">
-                <div class="chat-messages" id="chatMessages"></div>
+                <div class="chat-heading"><strong>Conversation</strong><span>Text chat</span></div>
+                <div class="chat-messages" id="chatMessages" role="log" aria-label="Messages" aria-live="polite"></div>
                 <div class="typing-indicator" id="typingIndicator">
                     Stranger is typing<span class="typing-dots"><span></span><span></span><span></span></span>
                 </div>
                 <div class="chat-input-row">
-                    <button class="emoji-btn" id="emojiBtn">😊</button>
-                    <input type="text" id="chatInput" placeholder="Type a message..." maxlength="500" autocomplete="off" disabled>
-                    <button class="chat-send-btn" id="chatSendBtn" disabled>➤</button>
+                    <button class="emoji-btn" id="emojiBtn" aria-label="Emoji picker">😊</button>
+                    <input type="text" id="chatInput" aria-label="Message" placeholder="Type a message..." maxlength="500" autocomplete="off" disabled>
+                    <button class="chat-send-btn" id="chatSendBtn" aria-label="Send message" disabled>➤</button>
                 </div>
             </div>
 
             <div class="emoji-picker" id="emojiPicker"></div>
 
             <div class="bottom-controls">
-                <button class="circle-btn" id="toggleMic" title="Mic (Space)">🎤</button>
-                <button class="circle-btn" id="toggleCam" title="Camera">📹</button>
-                <button class="circle-btn switch-cam-btn" id="switchCamBtn" title="Flip Camera">🔄</button>
-                <button class="circle-btn primary" id="startBtn" title="Start (N)">📞</button>
-                <button class="circle-btn" id="chatToggleBtn" title="Chat">
+                <button class="circle-btn" id="toggleMic" data-label="Mic" aria-label="Mute microphone" aria-pressed="false" title="Mic (Space)">🎤</button>
+                <button class="circle-btn" id="toggleCam" data-label="Camera" aria-label="Turn off camera" aria-pressed="false" title="Camera">📹</button>
+                <button class="circle-btn switch-cam-btn" id="switchCamBtn" data-label="Flip" aria-label="Flip" title="Flip Camera">🔄</button>
+                <button class="circle-btn primary" id="startBtn" data-label="Start" aria-label="Start" disabled title="Start (N)">📞</button>
+                <button class="circle-btn" id="chatToggleBtn" data-label="Chat" aria-label="Chat" aria-expanded="true" title="Chat">
                     💬<span class="badge" id="chatBadge">0</span>
                 </button>
-                <button class="circle-btn report" id="reportBtn" title="Report" disabled>🚨</button>
-                <button class="circle-btn danger" id="endBtn" disabled title="End (Esc)">✕</button>
+                <button class="circle-btn report" id="reportBtn" data-label="Report" aria-label="Report" title="Report" disabled>🚨</button>
+                <button class="circle-btn danger" id="endBtn" data-label="End" aria-label="End" disabled title="End (Esc)">✕</button>
             </div>
-        </div>
+        </aside>
+        </main>
     </div>
 
     <!-- Install Banner -->
@@ -976,10 +988,11 @@
     </div>
 
     <!-- Age Gate -->
-    <div class="modal" id="ageModal">
+    <div class="modal" id="ageModal" role="dialog" aria-modal="true" aria-labelledby="ageModalTitle">
         <div class="modal-content">
             <div class="age-icon">🔞</div>
-            <h2>Age Verification</h2>
+            <p class="modal-eyebrow">SODI · BEFORE YOU JOIN</p>
+            <h2 id="ageModalTitle">For adults only</h2>
             <p>You must be <strong>18 years or older</strong> to use this service.</p>
             <div class="age-warning">
                 ⚠️ By clicking "I am 18+", you confirm you are legally an adult and agree:<br><br>
@@ -994,26 +1007,27 @@
     </div>
 
     <!-- Welcome -->
-    <div class="modal hidden" id="welcomeModal">
+    <div class="modal hidden" id="welcomeModal" role="dialog" aria-modal="true" aria-labelledby="welcomeModalTitle">
         <div class="modal-content">
-            <h2>🎥 Random Video Chat</h2>
-            <p>Connect with strangers worldwide!</p>
+            <p class="modal-eyebrow">SODI · GET READY</p>
+            <h2 id="welcomeModalTitle">Set up your video</h2>
+            <p>Allow camera and microphone access to meet new people by video.</p>
             <ul class="feature-list">
-                <li>✅ 100% Anonymous</li>
-                <li>✅ No data storage</li>
+                <li>✓ No public profile required</li>
+                <li>✓ End or report an unwanted interaction</li>
                 <li>✅ Video + Text chat</li>
                 <li>✅ Interest tags</li>
                 <li>✅ Works on mobile & desktop</li>
             </ul>
             <p style="font-size: 13px; color: #888;">Allow camera and microphone access</p>
-            <button class="btn-modal" id="requestPermissionBtn">🎥 Allow Access & Start</button>
+            <button class="btn-modal" id="requestPermissionBtn">🎥 Allow camera & microphone</button>
         </div>
     </div>
 
     <!-- Safety -->
-    <div class="modal hidden" id="safetyModal">
+    <div class="modal hidden" id="safetyModal" role="dialog" aria-modal="true" aria-labelledby="safetyModalTitle">
         <div class="modal-content">
-            <h2>🛡️ Safety Tips</h2>
+            <h2 id="safetyModalTitle">🛡️ Safety Tips</h2>
             <ul class="feature-list">
                 <li>🔒 <strong>Never share personal info</strong></li>
                 <li>📸 <strong>Don't send money or gifts</strong></li>
@@ -1028,9 +1042,9 @@
     </div>
 
     <!-- Report -->
-    <div class="modal hidden" id="reportModal">
+    <div class="modal hidden" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
         <div class="modal-content">
-            <h2>🚨 Report Stranger</h2>
+            <h2 id="reportModalTitle">🚨 Report Stranger</h2>
             <p>Why are you reporting this person?</p>
             <div class="report-reasons" id="reportReasons">
                 <button class="report-reason" data-reason="nudity">🔞 Nudity or sexual content</button>
@@ -1046,55 +1060,55 @@
     </div>
 
     <!-- Report Thanks -->
-    <div class="modal hidden" id="reportThanksModal">
+    <div class="modal hidden" id="reportThanksModal" role="dialog" aria-modal="true" aria-labelledby="reportThanksModalTitle">
         <div class="modal-content">
             <div class="age-icon">✅</div>
-            <h2>Report Submitted</h2>
+            <h2 id="reportThanksModalTitle">Report Submitted</h2>
             <p>Thank you. The user has been disconnected.</p>
             <button class="btn-modal" id="reportThanksOk">Find New Stranger</button>
         </div>
     </div>
 
     <!-- Theme Modal -->
-    <div class="modal hidden" id="themeModal">
+    <div class="modal hidden" id="themeModal" role="dialog" aria-modal="true" aria-labelledby="themeModalTitle">
         <div class="modal-content">
-            <h2>🎨 Appearance</h2>
+            <h2 id="themeModalTitle">🎨 Appearance</h2>
             <p>Choose your theme</p>
             <div class="theme-options">
-                <div class="theme-opt" data-theme="dark">
+                <button type="button" class="theme-opt" data-theme="dark" aria-pressed="false">
                     <span class="theme-dot" style="background: linear-gradient(135deg,#667eea,#764ba2);"></span>
                     Purple
-                </div>
-                <div class="theme-opt" data-theme="theme-blue">
+                </button>
+                <button type="button" class="theme-opt" data-theme="theme-blue" aria-pressed="false">
                     <span class="theme-dot" style="background: linear-gradient(135deg,#3b82f6,#0ea5e9);"></span>
                     Blue
-                </div>
-                <div class="theme-opt" data-theme="theme-green">
+                </button>
+                <button type="button" class="theme-opt" data-theme="theme-green" aria-pressed="false">
                     <span class="theme-dot" style="background: linear-gradient(135deg,#10b981,#059669);"></span>
                     Green
-                </div>
-                <div class="theme-opt" data-theme="theme-pink">
+                </button>
+                <button type="button" class="theme-opt" data-theme="theme-pink" aria-pressed="false">
                     <span class="theme-dot" style="background: linear-gradient(135deg,#ec4899,#be185d);"></span>
                     Pink
-                </div>
-                <div class="theme-opt" data-theme="theme-orange">
+                </button>
+                <button type="button" class="theme-opt" data-theme="theme-orange" aria-pressed="false">
                     <span class="theme-dot" style="background: linear-gradient(135deg,#f97316,#ea580c);"></span>
                     Orange
-                </div>
-                <div class="theme-opt" data-theme="light">
+                </button>
+                <button type="button" class="theme-opt" data-theme="light" aria-pressed="false">
                     <span class="theme-dot" style="background: #f5f5f7;"></span>
                     Light
-                </div>
+                </button>
             </div>
             <button class="btn-modal" id="themeOkBtn">Done</button>
         </div>
     </div>
 
     <!-- Banned -->
-    <div class="modal hidden" id="bannedModal">
+    <div class="modal hidden" id="bannedModal" role="dialog" aria-modal="true" aria-labelledby="bannedModalTitle">
         <div class="modal-content">
             <div class="age-icon">🔨</div>
-            <h2>You are banned</h2>
+            <h2 id="bannedModalTitle">You are banned</h2>
             <p id="banReason">You have been banned from this service.</p>
             <p style="font-size: 12px; color: #999;">If you believe this is a mistake, contact the site admin.</p>
         </div>
@@ -1281,6 +1295,7 @@
             if (theme !== 'dark') document.body.classList.add(theme);
             document.querySelectorAll('.theme-opt').forEach(el => {
                 el.classList.toggle('selected', el.dataset.theme === theme);
+                el.setAttribute('aria-pressed', String(el.dataset.theme === theme));
             });
         }
 
@@ -1323,8 +1338,9 @@
             const chip = e.target.closest('.tag-chip');
             if (!chip) return;
             if (isConnected || isSearching) { showToast('Stop current chat first', 1500, 'error'); return; }
-            document.querySelectorAll('.tag-chip').forEach(c => c.classList.remove('active'));
+            document.querySelectorAll('.tag-chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
             chip.classList.add('active');
+            chip.setAttribute('aria-pressed', 'true');
             selectedTag = chip.dataset.tag;
             showToast(`Tag: ${chip.textContent.trim()}`, 1200);
         });
@@ -1443,6 +1459,7 @@
 
         function toggleChat() {
             chatArea.classList.toggle('collapsed');
+            chatToggleBtn.setAttribute('aria-expanded', String(!chatArea.classList.contains('collapsed')));
             if (!chatArea.classList.contains('collapsed')) {
                 unreadCount = 0;
                 updateBadge();
@@ -1515,7 +1532,7 @@
                 welcomeModal.classList.add('hidden');
                 setStatus('Ready to chat', 'success');
                 startBtn.disabled = false;
-                showPlaceholder(true, 'Pick a tag, then tap 📞');
+                showPlaceholder(true, 'Pick a topic, then tap Start.');
                 if (isMobile) switchCamBtn.classList.add('visible');
                 ['muteStrangerBtn','mirrorBtn','screenshotBtn','qualityBtn'].forEach(id => document.getElementById(id).classList.add('visible'));
                 showToast('Ready!', 2000, 'success');
@@ -1537,6 +1554,7 @@
             micEnabled = !micEnabled;
             localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
             toggleMicBtn.classList.toggle('off', !micEnabled);
+            toggleMicBtn.setAttribute('aria-pressed', String(!micEnabled));
             toggleMicBtn.innerHTML = micEnabled ? '🎤' : '🔇';
             showToast(micEnabled ? 'Mic on' : 'Mic off', 1200);
         }
@@ -1546,6 +1564,7 @@
             camEnabled = !camEnabled;
             localStream.getVideoTracks().forEach(t => t.enabled = camEnabled);
             toggleCamBtn.classList.toggle('off', !camEnabled);
+            toggleCamBtn.setAttribute('aria-pressed', String(!camEnabled));
             toggleCamBtn.innerHTML = camEnabled ? '📹' : '🚫';
             selfVideoWrapper.classList.toggle('hidden', !camEnabled);
             showToast(camEnabled ? 'Camera on' : 'Camera off', 1200);
@@ -1667,17 +1686,21 @@
         });
 
         socket.on('waiting', () => {
+            if (!isSearching) return;
             setStatus('Searching...', 'searching');
-            showPlaceholder(true, 'Looking for someone...');
+            showPlaceholder(true, 'Finding someone with your interests…');
         });
 
         socket.on('matched', async (data) => {
+            if (!isSearching) { socket.emit('leave_room', { room: data.room }); return; }
             currentRoom = data.room;
             isSearching = false;
             setStatus('Match found!', 'searching');
             showPlaceholder(true, 'Connecting...');
             startBtn.disabled = true;
             endBtn.disabled = false;
+            endBtn.dataset.label = 'End';
+            endBtn.setAttribute('aria-label', 'End call');
             reportBtn.disabled = false;
             chatMessages.innerHTML = '';
             unreadCount = 0;
@@ -1685,6 +1708,7 @@
             addSystemMessage(`🔍 Matched! Topic: ${data.tag || 'Any'}`);
             enableChat(false);
             chatArea.classList.remove('collapsed');
+            chatToggleBtn.setAttribute('aria-expanded', 'true');
             showMatchCelebration();
             await createPeerConnection(data.initiator);
             if (data.initiator) {
@@ -1730,7 +1754,10 @@
             currentRoom = null;
             startBtn.disabled = false;
             startBtn.innerHTML = '📞';
+            startBtn.dataset.label = 'Start';
             endBtn.disabled = true;
+            endBtn.dataset.label = 'End';
+            endBtn.setAttribute('aria-label', 'End call');
             reportBtn.disabled = true;
             enableChat(false);
             typingIndicator.classList.remove('active');
@@ -1741,7 +1768,7 @@
             muteStrangerBtn.classList.remove('active');
             mirrorBtn.classList.remove('active');
             stopTimer();
-            showPlaceholder(true, 'Tap 📞 to find someone new');
+            showPlaceholder(true, 'Tap Start to find someone new.');
             setStatus('Ready to chat');
         }
 
@@ -1780,14 +1807,19 @@
             if (!localStream) { const ok = await requestPermissions(); if (!ok) return; }
             isSearching = true;
             startBtn.disabled = true;
+            endBtn.disabled = false;
+            endBtn.dataset.label = 'Cancel';
+            endBtn.setAttribute('aria-label', 'Cancel search');
             startBtn.innerHTML = '⏳';
+            startBtn.dataset.label = 'Finding';
             setStatus('Searching...', 'searching');
-            showPlaceholder(true, 'Looking for someone...');
+            showPlaceholder(true, 'Finding someone with your interests…');
             socket.emit('find_partner', { tag: selectedTag });
         }
 
         function endCall() {
             if (currentRoom) socket.emit('leave_room', { room: currentRoom });
+            else if (isSearching) socket.emit('cancel_search');
             cleanupAfterPartnerLeft();
         }
 
@@ -1858,10 +1890,10 @@
 
         // Keyboard shortcuts
         document.addEventListener('keydown', (e) => {
-            if (e.target.tagName === 'INPUT') return;
+            if (e.target.matches('input, button, textarea, select, a') || document.querySelector('.modal:not(.hidden)')) return;
             if (e.code === 'Space' && !e.repeat) { e.preventDefault(); toggleMicrophone(); }
             else if (e.key === 'n' || e.key === 'N') { if (isConnected) { endCall(); setTimeout(startSearching, 400); } }
-            else if (e.key === 'Escape') { if (isConnected) endCall(); }
+            else if (e.key === 'Escape') { if (isConnected || isSearching || currentRoom) endCall(); }
         });
 
         window.addEventListener('beforeunload', () => {
@@ -1876,7 +1908,7 @@
             requestPermissionBtn.textContent = '❌ Not supported';
         }
 
-        addSystemMessage('👋 Welcome! Pick a tag and tap 📞');
+        addSystemMessage('Welcome! Pick an interest and tap Start to begin.');
 
         // ===== Init =====
         (async function init() {

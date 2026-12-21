@@ -7,3 +7,7 @@ SODI/
 .vscode/
 .idea/
 *.log
+
+admin_config.json
+bans.json
+stats.json

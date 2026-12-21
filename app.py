@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from collections import defaultdict, deque
 import uuid, json, os, secrets
 
-app = Flask(__name__, static_folder='static')
+app = Flask(__name__, static_folder='templates/static', static_url_path='/static')
 app.config['SECRET_KEY'] = 'random-video-chat-secret'
 
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
@@ -228,17 +228,17 @@ def public_stats():
 
 @app.route('/manifest.json')
 def manifest():
-    return send_from_directory('static', 'manifest.json')
+    return send_from_directory(app.static_folder, 'manifest.json')
 
 
 @app.route('/sw.js')
 def service_worker():
-    return send_from_directory('static', 'sw.js', mimetype='application/javascript')
+    return send_from_directory(app.static_folder, 'sw.js', mimetype='application/javascript')
 
 
 @app.route('/static/icons/<path:filename>')
 def icons(filename):
-    return send_from_directory('static/icons', filename)
+    return send_from_directory(os.path.join(app.static_folder, 'icons'), filename)
 
 
 # ============================================================
@@ -345,6 +345,11 @@ def handle_find_partner(data):
     else:
         waiting_users.append({'sid': user_sid, 'tag': tag})
         emit('waiting', {'tag': tag})
+
+
+@socketio.on('cancel_search')
+def handle_cancel_search():
+    waiting_users[:] = [u for u in waiting_users if u['sid'] != request.sid]
 
 
 # ============================================================
